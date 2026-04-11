@@ -632,9 +632,15 @@ def status(palace_path: str):
         print("  Run: mempalace init <dir> then mempalace mine <dir>")
         return
 
-    # Count by wing and room
-    r = col.get(limit=10000, include=["metadatas"])
-    metas = r["metadatas"]
+    # Count by wing and room — batch through entire collection to avoid 10k truncation
+    _BATCH = 5000
+    metas = []
+    offset = 0
+    total = col.count()
+    while offset < total:
+        batch = col.get(limit=_BATCH, offset=offset, include=["metadatas"])
+        metas.extend(batch.get("metadatas", []))
+        offset += _BATCH
 
     wing_rooms = defaultdict(lambda: defaultdict(int))
     for m in metas:

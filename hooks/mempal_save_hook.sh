@@ -64,20 +64,22 @@ MEMPAL_DIR=""
 # Read JSON input from stdin
 INPUT=$(cat)
 
-# Parse all fields in a single Python call (3x faster than separate invocations)
-eval $(echo "$INPUT" | python3 -c "
-import sys, json
+# Parse all fields in a single Python call, then read results line-by-line.
+# This avoids eval and the injection risk it carries.
+{ read -r SESSION_ID; read -r STOP_HOOK_ACTIVE; read -r TRANSCRIPT_PATH; } < <(
+    echo "$INPUT" | python3 - <<'PYEOF' 2>/dev/null
+import sys, json, re
 data = json.load(sys.stdin)
-sid = data.get('session_id', 'unknown')
-sha = data.get('stop_hook_active', False)
-tp = data.get('transcript_path', '')
-# Shell-safe output — only allow alphanumeric, underscore, hyphen, slash, dot, tilde
-import re
 safe = lambda s: re.sub(r'[^a-zA-Z0-9_/.\-~]', '', str(s))
-print(f'SESSION_ID=\"{safe(sid)}\"')
-print(f'STOP_HOOK_ACTIVE=\"{sha}\"')
-print(f'TRANSCRIPT_PATH=\"{safe(tp)}\"')
-" 2>/dev/null)
+print(safe(data.get('session_id', 'unknown')))
+print(safe(str(data.get('stop_hook_active', False))))
+print(safe(data.get('transcript_path', '')))
+PYEOF
+)
+# Provide safe defaults if parsing failed
+SESSION_ID="${SESSION_ID:-unknown}"
+STOP_HOOK_ACTIVE="${STOP_HOOK_ACTIVE:-false}"
+TRANSCRIPT_PATH="${TRANSCRIPT_PATH:-}"
 
 # Expand ~ in path
 TRANSCRIPT_PATH="${TRANSCRIPT_PATH/#\~/$HOME}"
