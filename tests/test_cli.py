@@ -756,7 +756,6 @@ def test_cmd_repair_trailing_slash_does_not_recurse():
 
 def test_status_batches_through_full_collection(capsys):
     """Regression: status() must not silently truncate at 10 000 drawers."""
-    import chromadb as _chroma_mod
     from mempalace.miner import status
 
     mock_col = MagicMock()
