@@ -639,8 +639,11 @@ def status(palace_path: str):
     total = col.count()
     while offset < total:
         batch = col.get(limit=_BATCH, offset=offset, include=["metadatas"])
-        metas.extend(batch.get("metadatas", []))
-        offset += _BATCH
+        batch_metas = batch.get("metadatas", [])
+        if not batch_metas:
+            break
+        metas.extend(batch_metas)
+        offset += len(batch_metas)
 
     wing_rooms = defaultdict(lambda: defaultdict(int))
     for m in metas:
