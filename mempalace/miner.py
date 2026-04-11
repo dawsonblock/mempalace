@@ -632,16 +632,25 @@ def status(palace_path: str):
         print("  Run: mempalace init <dir> then mempalace mine <dir>")
         return
 
-    # Count by wing and room
-    r = col.get(limit=10000, include=["metadatas"])
-    metas = r["metadatas"]
-
+    # Count by wing and room — batch through entire collection to avoid 10k truncation.
+    # Update counts incrementally per batch to avoid holding all metadata in memory at once.
+    _BATCH = 5000
     wing_rooms = defaultdict(lambda: defaultdict(int))
-    for m in metas:
-        wing_rooms[m.get("wing", "?")][m.get("room", "?")] += 1
+    total_count = 0
+    offset = 0
+    total = col.count()
+    while offset < total:
+        batch = col.get(limit=_BATCH, offset=offset, include=["metadatas"])
+        batch_metas = batch.get("metadatas", [])
+        if not batch_metas:
+            break
+        for m in batch_metas:
+            wing_rooms[m.get("wing", "?")][m.get("room", "?")] += 1
+        total_count += len(batch_metas)
+        offset += len(batch_metas)
 
     print(f"\n{'=' * 55}")
-    print(f"  MemPalace Status — {len(metas)} drawers")
+    print(f"  MemPalace Status — {total_count} drawers")
     print(f"{'=' * 55}\n")
     for wing, rooms in sorted(wing_rooms.items()):
         print(f"  WING: {wing}")

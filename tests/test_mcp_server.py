@@ -287,6 +287,27 @@ class TestWriteTools:
         assert result2["success"] is True
         assert result2["reason"] == "already_exists"
 
+    def test_add_drawer_same_prefix_collision(self, monkeypatch, config, palace_path, kg):
+        """Regression: two entries sharing the first 100 chars must get distinct IDs."""
+        _patch_mcp_server(monkeypatch, config, kg)
+        _get_collection(palace_path, create=True)
+        from mempalace.mcp_server import tool_add_drawer
+
+        prefix = "A" * 100
+        content_a = prefix + " — version A with unique tail content"
+        content_b = prefix + " — version B with different unique tail content"
+
+        result_a = tool_add_drawer(wing="w", room="r", content=content_a)
+        result_b = tool_add_drawer(wing="w", room="r", content=content_b)
+
+        assert result_a["success"] is True
+        assert result_b["success"] is True
+        # Both must be stored (not deduplicated via shared prefix)
+        assert result_a["drawer_id"] != result_b["drawer_id"]
+        # Neither should be flagged as already_exists
+        assert result_a.get("reason") != "already_exists"
+        assert result_b.get("reason") != "already_exists"
+
     def test_delete_drawer(self, monkeypatch, config, palace_path, seeded_collection, kg):
         _patch_mcp_server(monkeypatch, config, kg)
         from mempalace.mcp_server import tool_delete_drawer

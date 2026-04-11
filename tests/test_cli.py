@@ -546,10 +546,11 @@ def test_cmd_compress_dry_run(mock_config_cls, capsys):
     mock_dialect.compress.return_value = "compressed"
     mock_dialect.compression_stats.return_value = {
         "original_chars": 100,
-        "compressed_chars": 30,
-        "original_tokens": 25,
-        "compressed_tokens": 8,
-        "ratio": 3.3,
+        "summary_chars": 30,
+        "original_tokens_est": 25,
+        "summary_tokens_est": 8,
+        "size_ratio": 3.1,
+        "note": "Estimates only.",
     }
     mock_dialect_mod = _make_mock_dialect_module(mock_dialect)
 
@@ -619,10 +620,11 @@ def test_cmd_compress_stores_results(mock_config_cls, capsys):
     mock_dialect.compress.return_value = "compressed"
     mock_dialect.compression_stats.return_value = {
         "original_chars": 100,
-        "compressed_chars": 30,
-        "original_tokens": 25,
-        "compressed_tokens": 8,
-        "ratio": 3.3,
+        "summary_chars": 30,
+        "original_tokens_est": 25,
+        "summary_tokens_est": 8,
+        "size_ratio": 3.1,
+        "note": "Estimates only.",
     }
     mock_dialect_mod = _make_mock_dialect_module(mock_dialect)
 
@@ -638,6 +640,102 @@ def test_cmd_compress_stores_results(mock_config_cls, capsys):
     assert "Stored" in out
     mock_comp_col.upsert.assert_called_once()
 
+    # Verify the correct metadata keys are stored
+    call_kwargs = mock_comp_col.upsert.call_args
+    stored_meta = call_kwargs.kwargs["metadatas"][0]
+    assert "compression_ratio" in stored_meta
+    assert "original_tokens_est" in stored_meta
+    assert "original_tokens" not in stored_meta
+
+
+@patch("mempalace.cli.MempalaceConfig")
+def test_cmd_compress_key_contract(mock_config_cls, capsys):
+    """Regression: cmd_compress must use keys returned by Dialect.compression_stats()."""
+    mock_config_cls.return_value.palace_path = "/fake/palace"
+    args = argparse.Namespace(palace=None, wing=None, dry_run=True, config=None)
+    mock_chromadb = MagicMock()
+    mock_col = MagicMock()
+    mock_col.get.side_effect = [
+        {
+            "documents": ["hello world foo bar baz"],
+            "metadatas": [{"wing": "w", "room": "r", "source_file": "a.txt"}],
+            "ids": ["id1"],
+        },
+        {"documents": [], "metadatas": [], "ids": []},
+    ]
+    mock_client = MagicMock()
+    mock_client.get_collection.return_value = mock_col
+    mock_chromadb.PersistentClient.return_value = mock_client
+
+    # Return the REAL key names from compression_stats — no old keys present
+    mock_dialect = MagicMock()
+    mock_dialect.compress.return_value = "Z1:hello|world"
+    mock_dialect.compression_stats.return_value = {
+        "original_tokens_est": 10,
+        "summary_tokens_est": 3,
+        "size_ratio": 3.3,
+        "original_chars": 22,
+        "summary_chars": 14,
+        "note": "Estimates only.",
+    }
+    mock_dialect_mod = _make_mock_dialect_module(mock_dialect)
+
+    with patch.dict(
+        "sys.modules",
+        {"chromadb": mock_chromadb, "mempalace.dialect": mock_dialect_mod},
+    ):
+        # Must not raise KeyError
+        cmd_compress(args)
+    out = capsys.readouterr().out
+    assert "10t -> 3t" in out
+    assert "3.3x" in out
+
+
+@patch("mempalace.cli.MempalaceConfig")
+def test_cmd_compress_totals_use_real_token_counts(mock_config_cls, capsys):
+    """Regression: totals must sum estimated token counts, not char counts."""
+    mock_config_cls.return_value.palace_path = "/fake/palace"
+    args = argparse.Namespace(palace=None, wing=None, dry_run=False, config=None)
+    mock_chromadb = MagicMock()
+    mock_col = MagicMock()
+    mock_col.get.side_effect = [
+        {
+            "documents": ["first doc", "second doc"],
+            "metadatas": [
+                {"wing": "w", "room": "r", "source_file": "a.txt"},
+                {"wing": "w", "room": "r", "source_file": "b.txt"},
+            ],
+            "ids": ["id1", "id2"],
+        },
+        {"documents": [], "metadatas": [], "ids": []},
+    ]
+    mock_client = MagicMock()
+    mock_client.get_collection.return_value = mock_col
+    mock_comp_col = MagicMock()
+    mock_client.get_or_create_collection.return_value = mock_comp_col
+    mock_chromadb.PersistentClient.return_value = mock_client
+
+    mock_dialect = MagicMock()
+    mock_dialect.compress.return_value = "Z1:foo"
+    mock_dialect.compression_stats.return_value = {
+        "original_tokens_est": 100,
+        "summary_tokens_est": 20,
+        "size_ratio": 5.0,
+        "original_chars": 500,
+        "summary_chars": 100,
+        "note": "Estimates only.",
+    }
+    mock_dialect_mod = _make_mock_dialect_module(mock_dialect)
+
+    with patch.dict(
+        "sys.modules",
+        {"chromadb": mock_chromadb, "mempalace.dialect": mock_dialect_mod},
+    ):
+        cmd_compress(args)
+    out = capsys.readouterr().out
+    # Both docs contribute 100 original_tokens_est and 20 summary_tokens_est
+    assert "Total: 200t -> 40t" in out
+
 
 def test_cmd_repair_trailing_slash_does_not_recurse():
     """Repair with trailing slash should put backup outside palace dir (#395)."""
@@ -650,3 +748,36 @@ def test_cmd_repair_trailing_slash_does_not_recurse():
     palace_path = os.path.expanduser(args.palace).rstrip(os.sep)
     backup_path = palace_path + ".backup"
     assert not backup_path.startswith(palace_path + os.sep)
+
+
+# ── Batched status regression ────────────────────────────────────────────
+
+
+def test_status_batches_through_full_collection(capsys):
+    """Regression: status() must not silently truncate at 10 000 drawers."""
+    from mempalace.miner import status
+
+    mock_col = MagicMock()
+    # Simulate 12 000 drawers across 3 batches (5000 / 5000 / 2000)
+    batch1 = {"metadatas": [{"wing": "w", "room": "r"}] * 5000}
+    batch2 = {"metadatas": [{"wing": "w", "room": "r"}] * 5000}
+    batch3 = {"metadatas": [{"wing": "w", "room": "r"}] * 2000}
+    mock_col.count.return_value = 12000
+    mock_col.get.side_effect = [batch1, batch2, batch3]
+
+    mock_client = MagicMock()
+    mock_client.get_collection.return_value = mock_col
+
+    with patch.dict("sys.modules", {"chromadb": MagicMock()}):
+        import mempalace.miner as miner_mod
+        real_client_cls = miner_mod.chromadb.PersistentClient
+        miner_mod.chromadb.PersistentClient = MagicMock(return_value=mock_client)
+        try:
+            status(palace_path="/fake/palace")
+        finally:
+            miner_mod.chromadb.PersistentClient = real_client_cls
+
+    out = capsys.readouterr().out
+    assert "12,000" in out or "12000" in out
+
+

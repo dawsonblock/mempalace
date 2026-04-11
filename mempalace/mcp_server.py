@@ -403,7 +403,15 @@ def tool_graph_stats():
 def tool_add_drawer(
     wing: str, room: str, content: str, source_file: str = None, added_by: str = "mcp"
 ):
-    """File verbatim content into a wing/room. Checks for duplicates first."""
+    """File verbatim content into a wing/room.
+
+    Uses a deterministic ID derived from wing, room, and the full content hash
+    to provide idempotency: calling this twice with identical arguments is a
+    no-op (returns already_exists). This is NOT semantic duplicate detection —
+    two entries with different content but a shared 100-character prefix are
+    stored as separate drawers. Use mempalace_check_duplicate for semantic
+    similarity checks before filing.
+    """
     try:
         wing = sanitize_name(wing, "wing")
         room = sanitize_name(room, "room")
@@ -415,7 +423,8 @@ def tool_add_drawer(
     if not col:
         return _no_palace()
 
-    drawer_id = f"drawer_{wing}_{room}_{hashlib.sha256((wing + room + content[:100]).encode()).hexdigest()[:24]}"
+    hash_input = "\0".join((wing, room, content))
+    drawer_id = f"drawer_{wing}_{room}_{hashlib.sha256(hash_input.encode()).hexdigest()[:24]}"
 
     _wal_log(
         "add_drawer",
@@ -848,7 +857,7 @@ TOOLS = {
         "handler": tool_check_duplicate,
     },
     "mempalace_add_drawer": {
-        "description": "File verbatim content into the palace. Checks for duplicates first.",
+        "description": "File verbatim content into the palace. Uses a full-content hash for idempotency — identical calls are no-ops. For semantic duplicate detection, call mempalace_check_duplicate first.",
         "input_schema": {
             "type": "object",
             "properties": {
