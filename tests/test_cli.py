@@ -739,6 +739,7 @@ def test_cmd_compress_totals_use_real_token_counts(mock_config_cls, capsys):
 
 
 def test_cmd_repair_trailing_slash_does_not_recurse():
+    """Repair with trailing slash should put backup outside palace dir (#395)."""
     import os
 
     args = argparse.Namespace(palace="/tmp/fake_palace/")
