@@ -734,8 +734,7 @@ def test_cmd_compress_totals_use_real_token_counts(mock_config_cls, capsys):
         cmd_compress(args)
     out = capsys.readouterr().out
     # Both docs contribute 100 original_tokens_est and 20 summary_tokens_est
-    assert "200" in out  # total original tokens (100 + 100)
-    assert "40" in out   # total summary tokens (20 + 20)
+    assert "Total: 200t -> 40t" in out
 
 
 def test_cmd_repair_trailing_slash_does_not_recurse():
